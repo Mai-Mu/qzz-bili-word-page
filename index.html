@@ -19,6 +19,7 @@
         <label class="visually-hidden" for="search-input">搜索 B 站视频</label>
         <input id="search-input" type="search" placeholder="搜索 B 站视频" autocomplete="off" required>
         <button class="primary-button" type="submit">搜索</button>
+        <button class="quiet-button live-entry-button" id="listen-live" type="button" aria-controls="live-view">黑听</button>
       </form>
       <div class="account-tools">
         <div class="account-profile">
@@ -41,7 +42,7 @@
       </div>
     </header>
 
-    <div class="workspace">
+    <div class="workspace" id="video-view">
       <aside class="sidebar" aria-labelledby="favorites-heading">
         <h2 id="favorites-heading">我的收藏夹</h2>
         <p class="sidebar-message" id="favorites-message" role="status">正在读取登录状态…</p>
@@ -97,6 +98,40 @@
       </div>
     </div>
 
+    <main class="live-view" id="live-view" aria-labelledby="live-view-title" hidden>
+      <div class="live-results">
+        <div class="live-view-toolbar">
+          <button class="quiet-button live-back" id="live-back" type="button">返回视频</button>
+          <div class="live-view-actions">
+            <button class="quiet-button" id="live-refresh" type="button">刷新</button>
+            <button class="quiet-button live-room-button" id="live-open-room" type="button" aria-haspopup="dialog" aria-controls="live-dialog">房间号或链接</button>
+          </div>
+        </div>
+        <header class="live-view-header">
+          <h1 id="live-view-title" tabindex="-1">黑听</h1>
+          <p class="live-count" id="live-count" hidden></p>
+        </header>
+        <p class="live-list-status" id="live-list-status" role="status"></p>
+        <p class="live-login-notice" id="live-login-notice" hidden>
+          登录 B 站后，刷新即可查看关注的直播间。
+          <a href="https://www.bilibili.com/" target="_blank" rel="noopener noreferrer">去 B 站登录</a>
+        </p>
+        <table class="live-follow-table" id="live-follow-table" aria-labelledby="live-view-title" hidden>
+          <colgroup>
+            <col class="live-author-column">
+            <col>
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col">UP 主</th>
+              <th scope="col">直播标题</th>
+            </tr>
+          </thead>
+          <tbody id="live-follow-rows"></tbody>
+        </table>
+      </div>
+    </main>
+
     <footer class="player" aria-label="音频播放器">
       <div class="now-playing">
         <button class="now-cover-button" id="open-current-video" type="button" aria-label="在 B 站打开当前视频" title="在 B 站打开当前视频" hidden>
@@ -120,6 +155,10 @@
           <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="播放进度" disabled>
           <span id="duration-text">—</span>
         </div>
+        <div class="live-controls" id="live-controls" hidden>
+          <span class="live-badge" id="live-badge">直播</span>
+          <button class="quiet-button" id="back-to-videos" type="button">切回点播</button>
+        </div>
       </div>
 
       <div class="player-settings">
@@ -133,7 +172,22 @@
         </label>
       </div>
       <audio id="audio" preload="none" hidden></audio>
+      <audio id="live-audio" preload="none" hidden></audio>
     </footer>
+
+    <dialog class="live-dialog" id="live-dialog" aria-labelledby="live-heading">
+      <form class="live-form" id="live-form">
+        <h2 id="live-heading">听直播</h2>
+        <label class="live-field" for="live-room-input">B 站直播间</label>
+        <input class="live-room-input" id="live-room-input" type="text" placeholder="房间号或直播间链接" autocomplete="off" spellcheck="false" aria-describedby="live-help live-status" required autofocus>
+        <p class="live-help" id="live-help">输入房间号，或粘贴 live.bilibili.com 直播间链接。</p>
+        <p class="live-status" id="live-status" role="status" aria-atomic="true"></p>
+        <div class="live-actions">
+          <button class="quiet-button" id="live-cancel" type="button">取消</button>
+          <button class="primary-button" id="live-submit" type="submit">开始收听</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog class="download-dialog" id="download-dialog" aria-labelledby="download-heading">
       <form class="download-form" id="download-form">

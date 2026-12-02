@@ -10,6 +10,7 @@ export function createMediaSession(player, canControl) {
   let positionState;
   let canGoBack;
   let canGoForward;
+  let canSeek;
 
   function setAction(action, handler) {
     try {
@@ -28,9 +29,6 @@ export function createMediaSession(player, canControl) {
   setAction('pause', () => {
     if (pauseAvailable()) void player.toggle();
   });
-  setAction('seekto', ({ seekTime }) => player.seek(seekTime));
-  setAction('seekbackward', ({ seekOffset = 10 }) => player.seek(current.position - seekOffset));
-  setAction('seekforward', ({ seekOffset = 10 }) => player.seek(current.position + seekOffset));
 
   function updatePosition({ duration, position, status }, item, part) {
     if (typeof session.setPositionState !== 'function') return;
@@ -79,6 +77,13 @@ export function createMediaSession(player, canControl) {
     if (canNext !== canGoForward) {
       setAction('nexttrack', canNext ? () => { void player.next(); } : null);
       canGoForward = canNext;
+    }
+    const seekAvailable = Boolean(item && !state.live);
+    if (canSeek !== seekAvailable) {
+      setAction('seekto', seekAvailable ? ({ seekTime }) => player.seek(seekTime) : null);
+      setAction('seekbackward', seekAvailable ? ({ seekOffset = 10 }) => player.seek(current.position - seekOffset) : null);
+      setAction('seekforward', seekAvailable ? ({ seekOffset = 10 }) => player.seek(current.position + seekOffset) : null);
+      canSeek = seekAvailable;
     }
     updatePosition(state, item, part);
   };

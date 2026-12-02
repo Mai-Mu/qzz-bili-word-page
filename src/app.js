@@ -9,6 +9,8 @@ import {
   searchVideos,
 } from "./bili-api.js";
 import { createDownloadDialog } from "./download-dialog.js";
+import { getFollowedLiveRooms, parseLiveRoomInput, resolveLiveRoom } from "./live/api.js";
+import { createLivePlayer } from "./live/player.js";
 import { createMediaSession } from "./media-session.js";
 import { createPlayer } from "./player.js";
 
@@ -16,6 +18,27 @@ const element = (id) => document.getElementById(id);
 const ui = {
   searchForm: element("search-form"),
   searchInput: element("search-input"),
+  listenLive: element("listen-live"),
+  videoView: element("video-view"),
+  liveView: element("live-view"),
+  liveViewTitle: element("live-view-title"),
+  liveBack: element("live-back"),
+  liveRefresh: element("live-refresh"),
+  liveOpenRoom: element("live-open-room"),
+  liveCount: element("live-count"),
+  liveListStatus: element("live-list-status"),
+  liveLoginNotice: element("live-login-notice"),
+  followedLiveTable: element("live-follow-table"),
+  followedLiveRows: element("live-follow-rows"),
+  liveDialog: element("live-dialog"),
+  liveForm: element("live-form"),
+  liveInput: element("live-room-input"),
+  liveStatus: element("live-status"),
+  liveCancel: element("live-cancel"),
+  liveBadge: element("live-badge"),
+  liveControls: element("live-controls"),
+  backToVideos: element("back-to-videos"),
+  timeline: document.querySelector(".player-main > .timeline"),
   accountAvatar: element("account-avatar"),
   accountName: element("account-name"),
   loginLink: element("login-link"),
@@ -66,6 +89,7 @@ const issues = new Map();
 const visibleRows = new Map();
 const playModes = ["order", "shuffle", "repeat-part"];
 const playModeLabels = { order: "顺序播放", shuffle: "随机播放", "repeat-part": "单曲循环" };
+const liveCodecLabels = { "mp4a.40.2": "AAC-LC", "mp4a.40.5": "HE-AAC", "mp4a.40.29": "HE-AAC v2" };
 const nativePageSize = 20;
 const listingPageSize = 100;
 const batchesPerPage = listingPageSize / nativePageSize;
@@ -74,6 +98,7 @@ let accountId;
 let accountName = "";
 let accountAvatar = "";
 let accountBusy = false;
+let accountVerified = false;
 let accountChanging = false;
 let needsLogin = false;
 let needsSiteVisit = false;
@@ -84,6 +109,13 @@ let folderSearchTimer = null;
 let highlightedRow = null;
 let playerState = null;
 let playerReady = false;
+let playbackSelection = 0;
+let liveState = null;
+let liveRoomId = null;
+let followedLiveRequest;
+const followedLiveRows = new Map();
+let highlightedLiveRow;
+let resumeVideoPlayback = false;
 let seekPreview = null;
 let coverBvid = "";
 let coverRequest;
@@ -147,6 +179,7 @@ function renderAccount() {
   ui.loginLink.hidden = Boolean(accountId) && !needsLogin && !needsSiteVisit;
   setText(ui.loginLink, needsSiteVisit && !needsLogin ? "打开 B 站" : "去 B 站登录");
   ui.refreshSession.disabled = accountBusy;
+  ui.liveRefresh.disabled = accountBusy;
   setText(ui.favoritesMessage, favoritesMessage);
   ui.favoritesMessage.hidden = !favoritesMessage;
 }
@@ -396,7 +429,7 @@ function renderRows(list) {
 }
 
 function highlightPlayingRow() {
-  const row = sameSource(listing?.source, playerState?.source)
+  const row = !liveRoomId && sameSource(listing?.source, playerState?.source)
     ? visibleRows.get(playerState?.item?.bvid)
     : null;
   if (highlightedRow === row) return;
@@ -406,6 +439,114 @@ function highlightPlayingRow() {
   row?.row.classList.add("is-active");
   row?.button.setAttribute("aria-current", "true");
   highlightedRow = row;
+}
+
+function highlightLiveRoom() {
+  const id = liveRoomId && (liveState?.room?.id ?? liveRoomId);
+  const row = followedLiveRows.get(id);
+  if (row === highlightedLiveRow) return;
+
+  highlightedLiveRow?.row.classList.remove("is-active");
+  highlightedLiveRow?.button.removeAttribute("aria-current");
+  row?.row.classList.add("is-active");
+  row?.button.setAttribute("aria-current", "true");
+  highlightedLiveRow = row;
+}
+
+function renderFollowedRooms(rooms, { message = "", error = false, login = false, counted = false } = {}) {
+  const fragment = document.createDocumentFragment();
+  const owner = accountId;
+  followedLiveRows.clear();
+  highlightedLiveRow = undefined;
+  for (const room of rooms) {
+    const row = document.createElement("tr");
+    const author = row.insertCell();
+    const title = row.insertCell();
+    const button = document.createElement("button");
+    author.className = "live-author";
+    author.textContent = room.author || "未知 UP 主";
+    author.title = author.textContent;
+    button.type = "button";
+    button.className = "live-title";
+    button.textContent = room.title;
+    button.title = room.title;
+    button.setAttribute("aria-label", `收听 ${author.textContent} 的直播 · ${room.title}`);
+    row.addEventListener("click", () => {
+      if (accountVerified && accountId === owner && !ui.liveView.hidden && row.isConnected) startLive(room.id);
+    });
+    title.append(button);
+    fragment.append(row);
+    followedLiveRows.set(room.id, { room, row, button });
+  }
+
+  ui.followedLiveRows.replaceChildren(fragment);
+  ui.followedLiveTable.hidden = rooms.length === 0;
+  ui.liveLoginNotice.hidden = !login;
+  ui.liveCount.hidden = !counted;
+  setText(ui.liveCount, counted ? `${rooms.length} 位正在直播` : "");
+  setText(ui.liveListStatus, message);
+  ui.liveListStatus.dataset.error = String(error);
+  highlightLiveRoom();
+}
+
+function clearFollowedRooms(message = "") {
+  followedLiveRequest?.abort();
+  followedLiveRequest = undefined;
+  renderFollowedRooms([], { message });
+}
+
+async function loadFollowedRooms() {
+  if (ui.liveView.hidden || !accountVerified) return;
+  clearFollowedRooms();
+  const owner = accountId;
+  if (!owner) {
+    renderFollowedRooms([], { login: true });
+    return;
+  }
+
+  const controller = new AbortController();
+  followedLiveRequest = controller;
+  setText(ui.liveListStatus, "正在读取关注的直播间…");
+  try {
+    const rooms = await getFollowedLiveRooms({ signal: controller.signal });
+    if (followedLiveRequest !== controller || accountId !== owner || ui.liveView.hidden) return;
+    renderFollowedRooms(rooms, {
+      counted: true,
+      message: rooms.length ? "" : "你关注的 UP 主目前没有开播。",
+    });
+  } catch (error) {
+    if (followedLiveRequest !== controller || accountId !== owner || ui.liveView.hidden) return;
+    handleSiteAccess(error);
+    if (error?.code === "auth") {
+      accountVerified = false;
+      renderFollowedRooms([], { login: true });
+    } else {
+      renderFollowedRooms([], {
+        message: errorMessage(error, "暂时无法读取关注的直播间，请刷新重试。"),
+        error: true,
+      });
+    }
+  } finally {
+    if (followedLiveRequest === controller) followedLiveRequest = undefined;
+  }
+}
+
+function renderView() {
+  const showLive = location.hash === "#live";
+  if (ui.liveView.hidden === !showLive) return;
+
+  ui.videoView.hidden = showLive;
+  ui.liveView.hidden = !showLive;
+  if (showLive) {
+    ui.listenLive.setAttribute("aria-current", "page");
+    ui.liveViewTitle.focus({ preventScroll: true });
+    if (!accountBusy) void refreshSession({ liveOnly: true });
+    else if (accountVerified) void loadFollowedRooms();
+    else clearFollowedRooms("正在检查 B 站登录状态…");
+  } else {
+    ui.listenLive.removeAttribute("aria-current");
+    clearFollowedRooms();
+  }
 }
 
 function showListing(list, { preserveFolderInput = false, scrollTop = 0 } = {}) {
@@ -619,14 +760,19 @@ const downloadDialog = createDownloadDialog({
   },
 });
 
+function clearCover() {
+  coverRequest?.abort();
+  coverRequest = undefined;
+  coverBvid = "";
+  ui.openCurrentVideo.hidden = true;
+  ui.nowCover.removeAttribute("src");
+}
+
 function renderCover({ item, status }) {
   const bvid = item?.bvid || "";
   if (bvid !== coverBvid) {
-    coverRequest?.abort();
-    coverRequest = undefined;
+    clearCover();
     coverBvid = bvid;
-    ui.openCurrentVideo.hidden = true;
-    ui.nowCover.removeAttribute("src");
   }
   if (status !== "playing" || !bvid || coverRequest) return;
 
@@ -643,13 +789,31 @@ function renderCover({ item, status }) {
   });
 }
 
+function updateCurrentMediaSession() {
+  const artwork = ui.openCurrentVideo.hidden ? "" : ui.nowCover.currentSrc;
+  if (liveRoomId && liveState) {
+    updateMediaSession({
+      live: true,
+      item: liveState.room,
+      parts: [],
+      status: liveState.status,
+      canPrevious: false,
+      canNext: false,
+    }, artwork);
+  } else if (playerState) {
+    updateMediaSession(playerState, artwork);
+  }
+}
+
 function renderPlayer(state) {
   if (playerState?.item?.bvid !== state.item?.bvid || playerState?.part?.cid !== state.part?.cid) {
     seekPreview = null;
   }
   playerState = state;
+  if (liveRoomId) return;
+
   renderCover(state);
-  updateMediaSession(state, ui.openCurrentVideo.hidden ? "" : ui.nowCover.currentSrc);
+  updateCurrentMediaSession();
 
   const partPage = state.part?.page;
   const multipleParts = state.parts?.length > 1 || state.item?.partCount > 1;
@@ -694,6 +858,96 @@ function renderPlayer(state) {
   highlightPlayingRow();
 }
 
+function describeLiveQuality(track) {
+  if (!track) return "";
+  const { codec, sampleRate, channels, bitrate } = track;
+  const channelLabel = { 1: "单声道", 2: "双声道" }[channels] || (channels > 0 ? `${channels} 声道` : "");
+  return [
+    liveCodecLabels[codec] || codec,
+    sampleRate > 0 && `${sampleRate / 1000} kHz`,
+    channelLabel,
+    bitrate > 0 && `约 ${Math.round(bitrate)} kbps`,
+  ].filter(Boolean).join(" · ");
+}
+
+function renderLive(state) {
+  liveState = state;
+  if (!liveRoomId) return;
+
+  const { track, status, error, message, volume } = state;
+  const room = state.room ?? followedLiveRows.get(liveRoomId)?.room;
+  const title = room?.title || `直播间 ${liveRoomId}`;
+  setText(ui.nowTitle, title);
+  ui.nowTitle.title = title;
+  const detail = [room?.author, describeLiveQuality(track)].filter(Boolean).join(" · ");
+  setText(ui.nowDetail, detail);
+  ui.nowDetail.title = detail;
+
+  const notice = error || message || (status === "loading" ? "正在连接直播…" : "");
+  setText(ui.playerMessage, notice);
+  ui.playerMessage.hidden = !notice;
+  ui.playerMessage.dataset.error = String(Boolean(error));
+  setText(ui.liveBadge, status === "playing" ? "直播中" : "直播");
+
+  const canPause = status === "playing" || status === "loading";
+  ui.play.dataset.icon = canPause ? "pause" : "play";
+  setControlLabel(ui.play, canPause ? "暂停直播" : "播放直播");
+  ui.play.disabled = false;
+  if (Number.isFinite(volume)) ui.volume.value = String(volume);
+
+  const cover = room?.cover || "";
+  if (cover !== (ui.nowCover.getAttribute("src") || "")) {
+    clearCover();
+    if (cover) ui.nowCover.src = cover;
+  }
+  updateCurrentMediaSession();
+  highlightLiveRoom();
+}
+
+function showPlaybackMode(isLive) {
+  ui.liveControls.hidden = !isLive;
+  ui.timeline.hidden = isLive;
+  for (const button of [ui.previous, ui.next, ui.downloadAudio, ui.playMode]) {
+    button.hidden = isLive;
+  }
+  setControlLabel(ui.openCurrentVideo, isLive ? "在 B 站打开直播间" : "在 B 站打开当前视频");
+}
+
+function startLive(roomId) {
+  playbackSelection += 1;
+  const sameRoom = liveRoomId === roomId || liveState?.room?.id === roomId;
+  if (sameRoom && (liveState?.status === "playing" || liveState?.status === "loading")) return;
+  if (!liveRoomId) {
+    resumeVideoPlayback = playerState?.status === "playing" || playerState?.status === "loading";
+    player.pause();
+    livePlayer.setVolume(ui.volume.valueAsNumber);
+    showPlaybackMode(true);
+  }
+  liveRoomId = roomId;
+  seekPreview = null;
+  clearCover();
+  highlightPlayingRow();
+  void livePlayer.start(roomId);
+}
+
+function exitLive({ resume = false } = {}) {
+  if (!liveRoomId) return;
+  const shouldResume = resume && resumeVideoPlayback && playerState?.status === "paused" && !accountChanging;
+  liveRoomId = null;
+  resumeVideoPlayback = false;
+  livePlayer.stop();
+  highlightLiveRoom();
+  clearCover();
+  showPlaybackMode(false);
+  renderPlayer(playerState ?? { parts: [], mode: "order" });
+  if (shouldResume) void player.toggle();
+}
+
+function toggleCurrentPlayback() {
+  if (liveRoomId) return livePlayer.toggle();
+  if (!accountChanging) return player.toggle();
+}
+
 async function loadNextQueuePage(source, page, options) {
   if (source.accountId !== (accountId ?? null)) {
     const error = new Error("B 站登录账号已更换，请刷新收藏夹后重新点播。");
@@ -733,7 +987,17 @@ const player = createPlayer({
   onState: renderPlayer,
   onIssue: recordIssue,
 });
-const updateMediaSession = createMediaSession(player, () => playerReady && !accountChanging);
+const livePlayer = createLivePlayer({
+  audio: element("live-audio"),
+  resolve: (roomId, options) => withSiteAccess(resolveLiveRoom(roomId, options)),
+  onState: renderLive,
+});
+const updateMediaSession = createMediaSession({
+  toggle: toggleCurrentPlayback,
+  previous: player.previous,
+  next: player.next,
+  seek: player.seek,
+}, () => Boolean(liveRoomId) || (playerReady && !accountChanging));
 
 async function initializePlayer() {
   await player.initialize();
@@ -764,9 +1028,11 @@ function syncFolderListing() {
   });
 }
 
-async function refreshSession() {
+async function refreshSession({ liveOnly = false } = {}) {
   if (accountBusy) return;
   accountBusy = true;
+  accountVerified = false;
+  if (!ui.liveView.hidden) clearFollowedRooms("正在检查 B 站登录状态…");
   renderAccount();
 
   try {
@@ -780,6 +1046,7 @@ async function refreshSession() {
 
     if (playerReady && changed) {
       accountChanging = true;
+      resumeVideoPlayback = false;
       await player.reset();
       issues.clear();
       if (listing?.source.type === "favorite") selectListing(null);
@@ -792,12 +1059,15 @@ async function refreshSession() {
     accountAvatar = session.avatar || "";
     needsLogin = false;
     needsSiteVisit = false;
+    accountVerified = true;
+    if (!ui.liveView.hidden) void loadFollowedRooms();
     if (listing && listing.source.type !== "favorite" && listing.source.accountId !== owner) {
       selectListing({ ...listing.source, accountId: owner }, { page: listing.page });
     }
     if (!playerReady || changed) await initializePlayer();
     accountChanging = false;
     restorePublicListing();
+    if (liveOnly && !changed) return;
 
     favoritesMessage = owner ? "正在加载收藏夹…" : "登录 B 站网页后，点「刷新收藏夹」。";
     renderAccount();
@@ -812,6 +1082,14 @@ async function refreshSession() {
     if (!playerReady) await initializePlayer();
     handleSiteAccess(error);
     favoritesMessage = errorMessage(error, "暂时无法读取 B 站登录状态或收藏夹。");
+    if (!accountVerified && !ui.liveView.hidden) {
+      const login = error?.code === "auth";
+      renderFollowedRooms([], {
+        login,
+        message: login ? "" : errorMessage(error, "暂时无法确认 B 站登录状态，请刷新重试。"),
+        error: !login,
+      });
+    }
   } finally {
     accountBusy = false;
     accountChanging = false;
@@ -820,14 +1098,16 @@ async function refreshSession() {
 }
 
 async function playTrack(list, page, index) {
+  const selection = ++playbackSelection;
   if (!playerReady) await startup;
-  if (list !== listing || list.page !== page || !list.loaded || accountChanging) return;
+  if (selection !== playbackSelection || list !== listing || list.page !== page || !list.loaded || accountChanging) return;
 
   const item = list.items[index];
   issues.delete(item.bvid);
   const row = visibleRows.get(item.bvid);
   if (row) renderRowIssue(row, "");
 
+  exitLive();
   await player.start([...list.items], index, {
     ...list.source,
     accountId: accountId ?? null,
@@ -840,6 +1120,7 @@ ui.searchForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const query = ui.searchInput.value.trim();
   if (!query) return;
+  if (!ui.liveView.hidden) location.hash = "";
 
   selectListing({
     type: "search",
@@ -863,19 +1144,54 @@ ui.accountAvatar.addEventListener("load", () => {
 ui.accountAvatar.addEventListener("error", () => { ui.accountAvatar.hidden = true; });
 ui.nowCover.addEventListener("load", () => {
   ui.openCurrentVideo.hidden = !ui.nowCover.naturalWidth;
-  if (playerState) updateMediaSession(playerState, ui.openCurrentVideo.hidden ? "" : ui.nowCover.currentSrc);
+  updateCurrentMediaSession();
 });
 ui.nowCover.addEventListener("error", () => {
   ui.openCurrentVideo.hidden = true;
-  if (playerState) updateMediaSession(playerState);
+  updateCurrentMediaSession();
 });
 ui.openCurrentVideo.addEventListener("click", () => {
+  if (liveRoomId) {
+    const url = liveState?.room?.url;
+    if (url && window.confirm("在新标签页打开当前直播间？")) void chrome.tabs.create({ url });
+    return;
+  }
   const { item, part } = playerState ?? {};
   if (!item?.bvid || !window.confirm("在新标签页打开当前视频的 B 站播放页面？")) return;
 
   const url = new URL(`https://www.bilibili.com/video/${encodeURIComponent(item.bvid)}/`);
   if (part?.page > 1) url.searchParams.set("p", part.page);
   void chrome.tabs.create({ url: url.href });
+});
+ui.listenLive.addEventListener("click", () => { location.hash = "live"; });
+ui.liveBack.addEventListener("click", () => {
+  location.hash = "";
+  ui.listenLive.focus();
+});
+ui.liveRefresh.addEventListener("click", () => { void refreshSession({ liveOnly: true }); });
+ui.liveOpenRoom.addEventListener("click", () => {
+  setText(ui.liveStatus, "");
+  ui.liveDialog.showModal();
+});
+ui.liveCancel.addEventListener("click", () => ui.liveDialog.close());
+ui.liveInput.addEventListener("input", () => setText(ui.liveStatus, ""));
+ui.liveForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  let roomId;
+  try {
+    roomId = parseLiveRoomInput(ui.liveInput.value);
+  } catch (error) {
+    setText(ui.liveStatus, errorMessage(error, "请输入 B 站直播间链接或房间号。"));
+    ui.liveStatus.dataset.error = "true";
+    return;
+  }
+  ui.liveDialog.close();
+  startLive(roomId);
+});
+ui.backToVideos.addEventListener("click", () => {
+  exitLive({ resume: true });
+  if (!ui.liveView.hidden) location.hash = "";
+  (ui.play.disabled ? ui.listenLive : ui.play).focus({ preventScroll: true });
 });
 ui.refreshSession.addEventListener("click", () => { void refreshSession(); });
 ui.folderSearchForm.addEventListener("submit", (event) => {
@@ -904,17 +1220,17 @@ ui.pageRetry.addEventListener("click", () => {
   if (listing) void loadListingPage(listing, listing.page);
 });
 ui.play.addEventListener("click", () => {
-  if (!accountChanging) void player.toggle();
+  void toggleCurrentPlayback();
 });
 ui.previous.addEventListener("click", () => {
-  if (!accountChanging) void player.previous();
+  if (!liveRoomId && !accountChanging) void player.previous();
 });
 ui.next.addEventListener("click", () => {
-  if (!accountChanging) void player.next();
+  if (!liveRoomId && !accountChanging) void player.next();
 });
 ui.downloadAudio.addEventListener("click", () => {
   const { item, part, parts } = playerState ?? {};
-  if (accountChanging || !item?.bvid || !part?.cid) return;
+  if (liveRoomId || accountChanging || !item?.bvid || !part?.cid) return;
 
   const multiPart = parts.length > 1 || item.partCount > 1 || part.page > 1;
   downloadDialog.open({
@@ -926,10 +1242,12 @@ ui.downloadAudio.addEventListener("click", () => {
   });
 });
 ui.playMode.addEventListener("click", () => {
-  if (playerReady && !accountChanging) player.setMode(nextPlayMode(playerState.mode));
+  if (!liveRoomId && playerReady && !accountChanging) player.setMode(nextPlayMode(playerState.mode));
 });
 ui.volume.addEventListener("input", () => {
-  if (playerReady && !accountChanging) player.setVolume(ui.volume.valueAsNumber);
+  const volume = ui.volume.valueAsNumber;
+  if (liveRoomId) livePlayer.setVolume(volume);
+  if (playerReady && !accountChanging) player.setVolume(volume);
 });
 ui.seek.addEventListener("input", () => {
   seekPreview = ui.seek.valueAsNumber;
@@ -939,11 +1257,16 @@ ui.seek.addEventListener("input", () => {
 ui.seek.addEventListener("change", () => {
   const position = ui.seek.valueAsNumber;
   seekPreview = null;
-  if (!accountChanging) player.seek(position);
+  if (!liveRoomId && !accountChanging) player.seek(position);
 });
 ui.seek.addEventListener("blur", () => {
   seekPreview = null;
   if (playerState) renderPlayer(playerState);
 });
+window.addEventListener("pagehide", () => {
+  if (liveRoomId) exitLive();
+});
 
 const startup = refreshSession();
+window.addEventListener("hashchange", renderView);
+renderView();

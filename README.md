@@ -1,19 +1,26 @@
 # B 站文字播放器
 
-一个 Chrome 和 Microsoft Edge 浏览器扩展。在独立标签页中搜索 B 站视频、浏览自己的收藏夹、连续收听或下载视频音轨。界面以文字列表为主。灵感来自 Listen 1。 [Listen 1](https://listen1.github.io/listen1/)
+一个 Chrome 和 Microsoft Edge 浏览器扩展。在独立标签页中搜索 B 站视频、浏览收藏夹、收听或下载视频音轨，也可通过「黑听」收听关注的直播。界面以文字列表为主，灵感来自 Listen 1。 [Listen 1](https://listen1.github.io/listen1/)
 
 ## 安装
 
 使用 Chromium 116 或更新版本的 Chrome 或 Edge。
 
-1. 下载并解压发布页里的扩展 ZIP，也可以直接使用仓库源码。 [GitHub 发布页](https://github.com/Mai-Mu/qzz-bili-word-page/releases)
+1. 下载并解压 `qzz-bili-word-page-v1.4.0.zip`，也可以直接使用仓库源码。 [v1.4.0 发布页](https://github.com/Mai-Mu/qzz-bili-word-page/releases/tag/v1.4.0)
 2. 在 Chrome 打开 `chrome://extensions/`，或在 Edge 打开 `edge://extensions/`，开启「开发者模式」。
 3. 点击「加载已解压的扩展程序」，选择包含 `manifest.json` 的目录。
 4. 点击工具栏中的「B 站文字播放器」打开独立播放页。再次点击会切回已有播放页。
 
 已通过开发者模式安装过的用户，可以用新版文件覆盖原来的扩展目录，再在扩展管理页点「重新加载」，以保留播放进度和队列。
 
-## 使用
+## 黑听直播
+
+- 在同一浏览器配置登录 B 站，再点搜索按钮旁的「黑听」。列表只显示已关注且正在开播的 UP 主，每行显示 UP 主和直播标题。
+- 点一行即可收听当前直播的纯音频。点击「刷新」更新关注直播列表，也可以用「房间号或链接」收听其他直播间。
+- 播放栏显示直播标题和实际音频规格。暂停后再播放会重新连接到当前直播，断流时会自动尝试重连。直播结束或没有可用的纯音频时，播放栏会显示原因。
+- 浏览视频页或黑听页时，当前音频会继续播放。点播放栏的「切回点播」可返回原来的视频队列。
+
+## 视频点播与下载
 
 - 用同一浏览器配置登录 B 站，回到播放器点右上角的刷新按钮，即可**查看自己创建的收藏夹**，包括默认和私密收藏夹。右下角的搜索框只查找当前收藏夹里的视频。 [B 站首页](https://www.bilibili.com/)
 - 用顶部搜索框**搜索全站视频**。收藏夹和全站搜索的列表每页最多显示 100 条。翻页、筛选和重新搜索时，当前音频继续播放。点播新条目时，从那条开始连播。
@@ -29,7 +36,9 @@
 
 ## 数据和权限
 
-收藏夹请求复用浏览器现有的 B 站登录状态，登录凭据由浏览器处理。队列、进度和播放设置保存在本机。扩展仅为自身向 B 站接口及媒体服务器发起的相应请求设置 `Referer`。
+收藏夹、关注直播列表和直播取流复用浏览器现有的 B 站登录状态，登录凭据由浏览器处理。队列、进度和播放设置保存在本机。扩展仅为自身向 B 站接口及媒体服务器发起的相应请求设置 `Referer`。
+
+直播使用 B 站的纯音频 FLV 流，扩展内置 mpegts.js 处理直播封装。 [mpegts.js](https://github.com/xqq/mpegts.js)
 
 下载和标签写入都在浏览器本地完成，保留音频的原编码。扩展使用 `downloads` 把文件交给 Chrome 或 Edge 下载管理器，并使用 `offscreen` 处理音频和封面。下载流程参考同作者的 BiliAudio，复用了其 M4A 标签写入代码。 [BiliAudio 音频下载器](https://github.com/Mai-Mu/qzz-bili-music-downloader)
 
@@ -46,6 +55,8 @@
 | `src/theme.js` | 主题菜单和配色偏好 |
 | `src/bili-api.js` | B 站登录状态、列表及音轨请求 |
 | `src/player.js`、`src/media-session.js` | 队列、音频播放、断点续听和浏览器媒体控制 |
+| `src/live/` | 关注直播列表、直播间信息、纯音频取流和播放 |
+| `vendor/mpegts/` | 随扩展打包的直播播放库和许可证 |
 | `src/download-dialog.js`、`src/download-jobs.js` | 下载面板和浏览器保存流程 |
 | `src/download-offscreen.html`、`src/audio-jobs.js`、`src/audio-metadata.js` | 读取音轨和封面，写入 M4A 标签 |
 | `assets/` | 项目标志和扩展图标 |

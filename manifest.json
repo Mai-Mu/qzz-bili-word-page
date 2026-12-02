@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "B 站文字播放器",
-  "version": "1.2.0",
-  "description": "在文字界面里搜索 B 站视频、打开收藏夹，连续收听或下载视频音频。",
+  "version": "1.4.0",
+  "description": "搜索 B 站视频、浏览收藏夹、收听或下载视频音频，也可在黑听页收听关注的直播。",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "declarativeNetRequestWithHostAccess", "downloads", "offscreen"],
   "host_permissions": [
     "https://api.bilibili.com/*",
+    "https://api.live.bilibili.com/*",
     "https://*.bilivideo.com/*",
     "https://*.bilivideo.cn/*",
     "https://i0.hdslb.com/*",

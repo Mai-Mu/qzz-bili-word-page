@@ -471,7 +471,7 @@ export function createPlayer({ audio, loadParts, loadTracks, loadMore, storage, 
     return playTarget({ cursor: state.cursor, partIndex: 0, position: 0 });
   }
 
-  async function toggle() {
+  function pause() {
     if (state.status === 'loading') {
       const pending = loadingTarget;
       if (pending?.cursor === state.cursor) {
@@ -490,6 +490,12 @@ export function createPlayer({ audio, loadParts, loadTracks, loadMore, storage, 
       audio.pause();
       publish();
       save();
+    }
+  }
+
+  async function toggle() {
+    if (state.status === 'loading' || state.status === 'playing') {
+      pause();
       return;
     }
     if (retryNavigation) {
@@ -558,7 +564,7 @@ export function createPlayer({ audio, loadParts, loadTracks, loadMore, storage, 
   }
 
   audio.addEventListener('ended', () => {
-    if (activeMedia && audio.ended) void move(1, true);
+    if (state.status === 'playing' && activeMedia && audio.ended) void move(1, true);
   });
   audio.addEventListener('error', () => { void recoverMedia(); });
   audio.addEventListener('durationchange', () => {
@@ -586,7 +592,7 @@ export function createPlayer({ audio, loadParts, loadTracks, loadMore, storage, 
   });
 
   return {
-    initialize, reset, start, toggle, next: () => move(1), previous: () => move(-1),
+    initialize, reset, start, toggle, pause, next: () => move(1), previous: () => move(-1),
     seek, setVolume, setMode,
   };
 }

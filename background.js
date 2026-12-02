@@ -9,9 +9,13 @@ const refererRules = [
   { id: 1, domains: ['api.bilibili.com'], resourceTypes: ['xmlhttprequest'] },
   { id: 2, domains: ['bilivideo.com', 'bilivideo.cn'], resourceTypes: ['media', 'xmlhttprequest'] },
   { id: 3, domains: ['i0.hdslb.com', 'i1.hdslb.com', 'i2.hdslb.com'], resourceTypes: ['xmlhttprequest'] },
-].map(({ id, domains, resourceTypes }) => ({
+  { id: 4, domains: ['api.live.bilibili.com'], resourceTypes: ['xmlhttprequest'], referer: 'https://live.bilibili.com/' },
+].map(({ id, domains, resourceTypes, referer }) => ({
   id,
-  action: { type: 'modifyHeaders', requestHeaders: [requestHeader] },
+  action: {
+    type: 'modifyHeaders',
+    requestHeaders: [referer ? { ...requestHeader, value: referer } : requestHeader],
+  },
   condition: {
     initiatorDomains: [chrome.runtime.id],
     requestDomains: domains,
@@ -41,10 +45,8 @@ chrome.action.onClicked.addListener(() => {
 
 async function openPlayer() {
   await installRefererRules();
-  const [player] = await chrome.runtime.getContexts({
-    contextTypes: ['TAB'],
-    documentUrls: [playerUrl],
-  });
+  const contexts = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
+  const player = contexts.find(({ documentUrl }) => documentUrl?.split('#', 1)[0] === playerUrl);
   if (player) {
     const tab = await chrome.tabs.get(player.tabId).catch(() => null);
     if (tab) {
